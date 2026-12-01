@@ -7,19 +7,17 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, fil
 from google import genai
 from supabase import create_client
 
-# 1. Carica le chiavi dalle variabili d'ambiente sicure (B00-01 / LIA-013)
-TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
-ALLOWED_USER = os.environ["TELEGRAM_USER"].lstrip("@").lower()
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-SUPABASE_URL = os.environ["SUPABASE_URL"]
-SUPABASE_KEY = os.environ["SUPABASE_KEY"]
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+ALLOWED_USER = os.environ.get("TELEGRAM_USER", "").lstrip("@").lower().strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
-# 2. Inizializza Gemini (Free) e Supabase
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 db = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# Mini server web per mantenere attivo il container cloud gratis (LIA-004)
 web_app = Flask(__name__)
+
 @web_app.route("/")
 def health():
     return "Lia Personal è attiva e online.", 200
@@ -28,15 +26,14 @@ def autorizzato(update: Update) -> bool:
     user = update.effective_user
     if not user:
         return False
-    # Controlla sia ID numerico sia username (LIA-012)
     return str(user.id) == ALLOWED_USER or (user.username and user.username.lower() == ALLOWED_USER)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not autorizzato(update):
         return
     await update.message.reply_text(
-        "Ciao! Sono Lia Personal. Sono online e collegata al tuo database flessibile Supabase.\n"
-        "Scrivimi qualsiasi cosa o usa /stato per verificare la memoria."
+        "Ciao! Sono Lia Personal. Sono online nel cloud e collegata a Supabase.\n"
+        "Scrivimi qualsiasi cosa o usa /stato per controllare la memoria."
     )
 
 async def stato(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -50,7 +47,6 @@ async def gestisci_messaggio(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     testo = update.message.text
 
-    # Recupera le ultime 10 memorie/regole per contesto
     memorie = db.table("lia_memoria").select("categoria, titolo, dati").order("id", desc=True).limit(10).execute().data
     regole = db.table("lia_regole_audit").select("tipo, contenuto").order("id", desc=True).limit(10).execute().data
 
@@ -70,7 +66,6 @@ Altrimenti rispondi normalmente in italiano chiaro e conciso."""
         contents=prompt
     ).text
 
-    # Se Lia ha deciso di salvare o inventare una nuova struttura nel DB
     if "<SALVA_DB>" in risposta_ai and "</SALVA_DB>" in risposta_ai:
         parte_visibile, resto = risposta_ai.split("<SALVA_DB>", 1)
         json_str = resto.split("</SALVA_DB>", 1)[0].strip()
@@ -86,13 +81,11 @@ Altrimenti rispondi normalmente in italiano chiaro e conciso."""
     await update.message.reply_text(risposta_finale)
 
 if __name__ == "__main__":
-    # Avvia server health-check in background
-    threading.Thread(target=lambda: web_app.run(host="0.0.0.0", port=7860), daemon=True).start()
-    
-    # Avvia Bot Telegram
+    port = int(os.environ.get("PORT", 10000))
+    threading.Thread(target=lambda: web_app.run(host="0.0.0.0", port=port), daemon=True).start()
     app = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("stato", stato))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, gestisci_messaggio))
-    print("Lia avviata...")
+    print("Lia avviata con successo!")
     app.run_polling()
